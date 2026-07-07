@@ -29,8 +29,8 @@ def input_main(wc):
             if "normal" in s and s["normal"]:
                 normal = sampleid
         for sampleid in config["samples"][patient]:
-            o.append(f"results/primary/{patient}/{sampleid}.cov")
             o.append(f"results/nanoplot/{patient}/{sampleid}/NanoPlot-report.html")
+            o.append(f"results/minimap2/{patient}/{sampleid}.cov")
             o.append(f"results/mosdepth/{patient}/{sampleid}.mosdepth.global.dist.txt")
             o.append(f"results/modkit/pileup/{patient}/{sampleid}.bed")
             o.append(f"results/modkit/entropy/{patient}/{sampleid}/regions.bed")
@@ -77,8 +77,7 @@ rule qsfilter:
         slurm_partition=get_resource("qsfilter", "partition"),
     conda:
         "envs/samtools.yaml"
-    shell:
-        """
+    shell:"""
         samtools view -e '[qs]>={params.minq}' {input} > {output} 2> {log}
     """
 
@@ -100,40 +99,35 @@ rule minimap2:
         slurm_partition=get_resource("minimap2", "partition"),
     conda:
         "envs/minimap2.yaml"
-    shell:
-        """
+    shell:"""
         samtools fastq -T "*" {input.reads} 2>> {log} | minimap2 -a -x map-ont -y -t {threads} {input.ref} - 2>> {log} | samtools sort - -o {output} >> {log} 2>&1
         samtools index {output} >> {log} 2>&1
     """
 
 
-rule primary:
+rule coverage:
     input:
         "results/minimap2/{patient}/{sampleid}.bam",
     output:
-        bam="results/primary/{patient}/{sampleid}.bam",
-        bai="results/primary/{patient}/{sampleid}.bam.bai",
+        "results/minimap2/{patient}/{sampleid}.cov",
     log:
-        "logs/primary/{patient}/{sampleid}.log",
+        "logs/coverage/{patient}/{sampleid}.log",
     benchmark:
-        "logs/primary/{patient}/{sampleid}.bmk"
-    threads: lambda wc: get_resource("primary", "threads")/2
+        "logs/coverage/{patient}/{sampleid}.bmk"
     resources:
-        mem_mb=get_resource("primary", "mem_mb"),
-        runtime=get_resource("primary", "runtime"),
-        slurm_partition=get_resource("primary", "partition"),
+        mem_mb=get_resource("coverage", "mem_mb"),
+        runtime=get_resource("coverage", "runtime"),
+        slurm_partition=get_resource("coverage", "partition"),
     conda:
         "envs/samtools.yaml"
-    shell:
-        """
-        samtools view -@ {threads} -F 2308 -b {input} | samtools sort -@ {threads} -o {output.bam} 2> {log}
-        samtools index {output.bam}
+    shell:"""
+        samtools coverage -A -o {output} {input} &> {log}
     """
 
 
 rule nanoplot:
     input:
-    	"results/primary/{patient}/{sampleid}.bam",
+    	"results/minimap2/{patient}/{sampleid}.bam",
     output:
         folder = directory("results/nanoplot/{patient}/{sampleid}"),
         report = "results/nanoplot/{patient}/{sampleid}/NanoPlot-report.html"
@@ -149,15 +143,312 @@ rule nanoplot:
         runtime=get_resource("nanoplot", "runtime"),
         slurm_partition=get_resource("nanoplot", "partition"),
         slurm_extra=get_resource("nanoplot", "slurm_extra"),
-    shell:
-        """
+    shell:"""
         NanoPlot -t {threads} --bam {input} -o {output.folder} > {log} 2>&1
+    """
+
+
+rule clair3:
+    input:
+        bam="results/minimap2/{patient}/{sampleid}.bam",
+        ref="results/decompress_ref/ref.fa",
+        idx="results/decompress_ref/ref.fa.fai",
+    output:
+        pileup="results/clair3/{patient}/{sampleid}/pileup.vcf.gz",
+        full="results/clair3/{patient}/{sampleid}/full_alignment.vcf.gz",
+        merge="results/clair3/{patient}/{sampleid}/merge_output.vcf.gz",
+    log:
+        "logs/clair3/{patient}/{sampleid}.log",
+    benchmark:
+        "logs/clair3/{patient}/{sampleid}.bmk"
+    threads: get_resource("clair3", "threads"),
+    resources:
+        mem_mb=get_resource("clair3", "mem_mb"),
+        runtime=get_resource("clair3", "runtime"),
+        slurm_partition=get_resource("clair3", "partition"),
+    params:
+        model=config["clair3_model"]
+    conda: "envs/clair3.yaml"
+    shell:"""
+        run_clair3.sh \
+            --bam_fn={input.bam} \
+            --ref_fn={input.ref} \
+            --threads={threads} \
+            --platform="ont" \
+            --model_path="{params.model}" \
+            --output=$(dirname {output.full}) \
+            --include_all_ctgs &> {log}
+    """
+
+
+rule filter_merge:
+    input:
+        vcf="results/clair3/{patient}/{sampleid}/merge_output.vcf.gz",
+    output:
+        vcf="results/clair3/{patient}/{sampleid}/filtered_merge_output.vcf.gz",
+        tbi="results/clair3/{patient}/{sampleid}/filtered_merge_output.vcf.gz.tbi",
+    log:
+        "logs/filter_merge/{patient}/{sampleid}.log",
+    conda: "envs/bcftools.yaml"
+    shell: """
+        bcftools filter -e 'QUAL<20' -s LowQual {input.vcf} -Oz -o {output.vcf} 2> {log}
+        bcftools index -t {output.vcf} 2>> {log}
+    """
+
+
+rule whatshap_phase:
+    input:
+        filtered_merge="results/clair3/{patient}/{sampleid}/filtered_merge_output.vcf.gz",
+        bam="results/minimap2/{patient}/{sampleid}.bam",
+        ref="results/decompress_ref/ref.fa",
+    output:
+        phased_vcf="results/clair3/{patient}/{sampleid}/phased_filtered_merge_output.vcf.gz",
+        tbi="results/clair3/{patient}/{sampleid}/phased_filtered_merge_output.vcf.gz.tbi",
+    log:
+        "log/whatshap/{patient}/{sampleid}_phase.log",
+    benchmark:
+        "log/whatshap/{patient}/{sampleid}_phase.bmk",
+    threads: get_resource("whatshap_phase", "threads"),
+    resources:
+        mem_mb=get_resource("whatshap_phase", "mem_mb"),
+        runtime=get_resource("whatshap_phase", "runtime"),
+        slurm_partition=get_resource("whatshap_phase", "partition"),
+    conda: "envs/whatshap.yaml"
+    shell: """
+        whatshap phase \
+            {input.filtered_merge} \
+            {input.bam} \
+            --reference {input.ref} \
+            --ignore-read-groups \
+            --distrust-genotypes \
+            --include-homozygous \
+            -o {output.phased_vcf} &> {log}
+        bcftools index -t {output.phased_vcf} 2>> {log}
+    """
+
+
+rule whatshap_haplotag:
+    input:
+        phased_vcf="results/clair3/{patient}/{sampleid}/phased_filtered_merge_output.vcf.gz",
+        bam="results/minimap2/{patient}/{sampleid}.bam",
+        ref="results/decompress_ref/ref.fa",
+    output:
+        phased_bam="results/clair3/{patient}/{sampleid}/phased_output.bam",
+        bai="results/clair3/{patient}/{sampleid}/phased_output.bam.bai",
+        hp_list="results/clair3/{patient}/{sampleid}/haplotag_list.tsv",
+    log:
+        "log/whatshap/{patient}/{sampleid}_haplotag.log",
+    benchmark:
+        "log/whatshap/{patient}/{sampleid}_haplotag.bmk",
+    threads: get_resource("whatshap_haplotag", "threads"),
+    resources:
+        mem_mb=get_resource("whatshap_haplotag", "mem_mb"),
+        runtime=get_resource("whatshap_haplotag", "runtime"),
+        slurm_partition=get_resource("whatshap_haplotag", "partition"),
+    conda: "envs/whatshap.yaml"
+    shell: """
+        whatshap haplotag \
+            {input.phased_vcf} \
+            {input.bam} \
+            --reference {input.ref} \
+            --output-threads {threads} \
+            --output-haplotag-list {output.hp_list} \
+            --ignore-read-groups \
+            --tag-supplementary \
+            --skip-missing-contigs \
+            -o {output.phased_bam} &> {log}
+        samtools index {output.phased_bam}
+    """
+
+
+def get_normal_bam(wc):
+    """use 'normal' sample as control if available"""
+
+    for sample in config["samples"][wc.patient]:
+        s = config["samples"][wc.patient][sample]
+        # check that there's a control sample for the patient, and that it's not
+        # the same sample as the target
+        if sample != wc.sampleid and "normal" in s and s["normal"]:
+            return f"results/minimap2/{wc.patient}/{sample}.bam"
+
+    raise ValueError("Couldn't locate normal sample")
+
+
+rule clairs:
+    input:
+        bam_tumour="results/minimap2/{patient}/{sampleid}.bam",
+        bam_normal = lambda wc : get_normal_bam,
+        ref="results/decompress_ref/ref.fa",
+    output:
+        "results/clairs/{patient}/{sampleid}/output.vcf.gz"
+    log:
+        "logs/clairs/{patient}/{sampleid}.log",
+    benchmark:
+        "logs/clairs/{patient}/{sampleid}.bmk",
+    threads: get_resource("clairs", "threads")
+    resources:
+        mem_mb=get_resource("clairs", "mem_mb"),
+        runtime=get_resource("clairs", "runtime"),
+        slurm_partition=get_resource("clairs", "partition")
+    container: "docker://hkubal/clairs:latest" 
+    shell:"""
+        run_clairs \
+            --tumor_bam_fn /{input.bam_tumour} \
+            --normal_bam_fn /{input.bam_normal} \
+            --ref_fn /{input.ref} \
+            --threads {threads} \
+            -p ont_r10_dorado_sup_5khz \
+            -P /models/r1041_e82_400bps_sup_v420/pileup.pkl \
+            -F /models/r1041_e82_400bps_sup_v420/full_alignment.pkl \
+            --clair3_model_path /models/clair3_models/r1041_e82_400bps_sup_v420 \
+            --include_all_ctgs \
+            --output_dir $(dirname /{output}) \
+            --conda_prefix /opt/conda/envs/clairs > {log} 2>&1
+    """
+
+
+rule sniffles:
+    input:
+        bam="results/minimap2/{patient}/{sampleid}.bam",
+        ref="results/decompress_ref/ref.fa",
+    output:
+        vcf="results/sniffles/{patient}/{sampleid}.vcf.gz",
+    log:
+        "logs/sniffles/{patient}/{sampleid}.log",
+    benchmark:
+        "logs/sniffles/{patient}/{sampleid}.bmk"
+    threads: get_resource("sniffles", "threads"),
+    resources:
+        mem_mb=get_resource("sniffles", "mem_mb"),
+        runtime=get_resource("sniffles", "runtime"),
+        slurm_partition=get_resource("sniffles", "partition"),
+    conda: "envs/sniffles.yaml"
+    shell:"""
+        sniffles 
+            --input {input.bam} \
+            --vcf {output.vcf} \
+            -t {threads} \
+            --reference {input.ref} \
+            --mosaic \
+            --mosaic-include-germline &> {log}
+    """
+
+
+def get_normal_severus(wc):
+    """use 'normal' sample as control if available"""
+
+    for sample in config["samples"][wc.patient]:
+        s = config["samples"][wc.patient][sample]
+        # check that there's a control sample for the patient, and that it's not
+        # the same sample as the target
+        if sample != wc.sampleid and "normal" in s and s["normal"]:
+            return f" --control-bam results/clair3/{wc.patient}/{sample}/phased_output.bam"
+    return ""
+
+
+rule severus:
+    input:
+        vcf="results/clair3/{patient}/{sampleid}/phased_filtered_merge_output.vcf.gz",
+        bam_tumour="results/clair3/{patient}/{sampleid}/phased_output.bam",
+    output:
+        directory("results/severus/{patient}/{sampleid}")
+    log:
+        "logs/severus/{patient}/{sampleid}.log",
+    benchmark:
+        "logs/severus/{patient}/{sampleid}.bmk"
+    threads: get_resource("severus", "threads"),
+    resources:
+        mem_mb=get_resource("severus", "mem_mb"),
+        runtime=get_resource("severus", "runtime"),
+        slurm_partition=get_resource("severus", "partition"),
+    params:
+        vntrs=config["severus_vntrs"],
+        bam_normal=get_normal_severus,
+    conda: "envs/severus.yaml"
+    shell: """
+        ln -sf $(basename {input.bam_tumour}) $(dirname {input.bam_tumour})/tumour.bam
+        ln -sf $(basename {input.bam_tumour}).bai $(dirname {input.bam_tumour})/tumour.bam.bai
+        severus \
+            --target-bam $(dirname {input.bam_tumour})/tumour.bam {params.bam_normal} \
+            --out-dir {output}  \
+            -t {threads} \
+            --phasing-vcf {input.vcf} \
+            --vntr-bed {params.vntrs} &> {log}
+    """
+
+
+def get_vcf_normal_phased(wc):
+    """use the 'normal' sample for tumor-normal mode; if not available, 
+    use tumor-only mode"""
+
+    for sample in config["samples"][wc.patient]:
+        s = config["samples"][wc.patient][sample]
+        # check that there's a control sample for the patient, and that it's not
+        # the same sample as the target
+        if "normal" in s and s["normal"] and sample != wc.sampleid:
+            return f" --normal-phased-vcf results/clair3/{wc.patient}/{sample}/phased_filtered_merge_output.vcf.gz"
+    
+    return f" --tumor-phased-vcf results/clair3/{wc.patient}/{wc.sampleid}/phased_filtered_merge_output.vcf.gz"
+
+
+def get_breakpoints(wc):
+    """use severus_somatic.vcf for tumor-normal mode; 
+    if not available, use severus_all.vcf"""
+
+    for sample in config["samples"][wc.patient]:
+        s = config["samples"][wc.patient][sample]
+        # check that there's a control sample for the patient, and that it's not
+        # the same sample as the target
+        if sample != wc.sampleid and "normal" in s and s["normal"]:
+            return f"--breakpoints results/severus/{wc.patient}/{wc.sampleid}/somatic_SVs/severus_somatic.vcf"
+
+    return f" --breakpoints results/severus/{wc.patient}/{wc.sampleid}/all_SVs/severus_all.vcf"  
+
+
+rule wakhan:
+    input:
+        bam_tumour="results/minimap2/{patient}/{sampleid}.bam",
+        ref="results/decompress_ref/ref.fa",
+        severus_dir="results/severus/{patient}/{sampleid}",
+        target_genes=config["wakhan_targets"]
+    output:
+        directory("results/wakhan/{patient}/{sampleid}")
+    log:
+        "logs/wakhan/{patient}/{sampleid}.log"
+    benchmark:
+        "logs/wakhan/{patient}/{sampleid}.bmk"
+    threads: get_resource("wakhan", "threads")
+    resources:
+        mem_mb=get_resource("wakhan", "mem_mb"),
+        runtime=get_resource("wakhan", "runtime"),
+        slurm_partition=get_resource("wakhan", "partition")
+    params:
+        vcf_normal_phased=get_vcf_normal_phased,
+        cut_threshold=config["wakhan"]["cut_threshold"],
+        breakpoints=get_breakpoints,
+        contigs=config["wakhan"]["contigs"]
+    conda:
+        "envs/wakhan.yaml"
+    shell:"""
+        wakhan all \
+            --threads {threads} \
+            --reference {input.ref} \
+            --target-bam {input.bam_tumour} \
+            {params.vcf_normal_phased} \
+            --genome-name {wildcards.sampleid} \
+            --out-dir-plots {output} \
+            {params.breakpoints} \
+            --cut-threshold {params.cut_threshold} \
+            --user-input-genes {input.target_genes} \
+            --contigs {params.contigs} \
+            --cpd-internal-segments \
+            --pdf-enable &> {log}
     """
 
 
 def get_bams(wc):
         for sampleid in config["samples"][wc.patient]:
-            yield f"results/primary/{wc.patient}/{sampleid}.bam"
+            yield f"results/minimap2/{wc.patient}/{sampleid}.bam"
 
 
 rule methylartist_scoredist:
@@ -184,31 +475,10 @@ rule methylartist_scoredist:
     """
 
 
-rule coverage:
-    input:
-        "results/primary/{patient}/{sampleid}.bam",
-    output:
-        "results/primary/{patient}/{sampleid}.cov",
-    log:
-        "logs/coverage/{patient}/{sampleid}.log",
-    benchmark:
-        "logs/coverage/{patient}/{sampleid}.bmk"
-    resources:
-        mem_mb=get_resource("coverage", "mem_mb"),
-        runtime=get_resource("coverage", "runtime"),
-        slurm_partition=get_resource("coverage", "partition"),
-    conda:
-        "envs/samtools.yaml"
-    shell:
-        """
-        samtools coverage -A -o {output} {input} &> {log}
-    """
-
-
 rule mosdepth:
     input:
-        bam="results/primary/{patient}/{sampleid}.bam",
-        bai="results/primary/{patient}/{sampleid}.bam.bai",
+        bam="results/minimap2/{patient}/{sampleid}.bam",
+        bai="results/minimap2/{patient}/{sampleid}.bam.bai",
     output:
         "results/mosdepth/{patient}/{sampleid}.mosdepth.global.dist.txt",
         "results/mosdepth/{patient}/{sampleid}.mosdepth.region.dist.txt",
@@ -233,8 +503,8 @@ rule mosdepth:
 
 rule modkit_pileup:
     input:
-        bam="results/primary/{patient}/{sampleid}.bam",
-        bai="results/primary/{patient}/{sampleid}.bam.bai",
+        bam="results/minimap2/{patient}/{sampleid}.bam",
+        bai="results/minimap2/{patient}/{sampleid}.bam.bai",
     output:
         bed="results/modkit/pileup/{patient}/{sampleid}.bed",
     log:
@@ -269,8 +539,8 @@ rule regulatory_noname:
 
 rule modkit_entropy:
     input:
-        bam="results/primary/{patient}/{sampleid}.bam",
-        bai="results/primary/{patient}/{sampleid}.bam.bai",
+        bam="results/minimap2/{patient}/{sampleid}.bam",
+        bai="results/minimap2/{patient}/{sampleid}.bam.bai",
         ref="results/decompress_ref/ref.fa",
         regions=config["regulatory"],
     output:
@@ -304,8 +574,8 @@ rule modkit_entropy:
 
 rule modkit_extract_calls:
     input:
-        bam="results/primary/{patient}/{sampleid}.bam",
-        bai="results/primary/{patient}/{sampleid}.bam.bai",
+        bam="results/minimap2/{patient}/{sampleid}.bam",
+        bai="results/minimap2/{patient}/{sampleid}.bam.bai",
         ref="results/decompress_ref/ref.fa",
         regulatory="results/regulatory_noname/regions.bed"
     output:
@@ -394,18 +664,18 @@ rule methylartist:
     retries: 4
     shell:"""
         methylartist locus \
-                -b {params.bams} \
-                -g {input.ann} \
-                -p {threads} \
-                -n CG \
-                --mods {wildcards.modtype} \
-                --labelgenes \
-                -r {input.ref} \
-                -o {output.png} \
-                --highlight_bed {input.hl} \
-                -i "{params.reg}" \
-                --panelratios 1,5,1,3,3 \
-                > {log.o} 2> {log.e}
+            -b {params.bams} \
+            -g {input.ann} \
+            -p {threads} \
+            -n CG \
+            --mods {wildcards.modtype} \
+            --labelgenes \
+            -r {input.ref} \
+            -o {output.png} \
+            --highlight_bed {input.hl} \
+            -i "{params.reg}" \
+            --panelratios 1,5,1,3,3 \
+            > {log.o} 2> {log.e}
     """
 
 
@@ -444,224 +714,6 @@ rule methylartist_phased:
                 -i "{params.reg}" \
                 --panelratios 1,5,1,3,3 \
                 > {log.o} 2> {log.e}
-    """
-
-
-rule sniffles:
-    input:
-        bam="results/primary/{patient}/{sampleid}.bam",
-        ref="results/decompress_ref/ref.fa",
-    output:
-        vcf="results/sniffles/{patient}/{sampleid}.vcf.gz",
-    log:
-        "logs/sniffles/{patient}/{sampleid}.log",
-    benchmark:
-        "logs/sniffles/{patient}/{sampleid}.bmk"
-    threads: get_resource("sniffles", "threads"),
-    resources:
-        mem_mb=get_resource("sniffles", "mem_mb"),
-        runtime=get_resource("sniffles", "runtime"),
-        slurm_partition=get_resource("sniffles", "partition"),
-    conda: "envs/sniffles.yaml"
-    shell:"""
-        sniffles --input {input.bam} --vcf {output.vcf} -t {threads} --reference {input.ref} --mosaic --mosaic-include-germline &> {log}
-    """
-
-
-rule clair3:
-    input:
-        bam="results/primary/{patient}/{sampleid}.bam",
-        ref="results/decompress_ref/ref.fa",
-        idx="results/decompress_ref/ref.fa.fai",
-    output:
-        full="results/clair3/{patient}/{sampleid}/full_alignment.vcf.gz",
-        merge="results/clair3/{patient}/{sampleid}/merge_output.vcf.gz",
-        pileup="results/clair3/{patient}/{sampleid}/pileup.vcf.gz",
-        phased_vcf="results/clair3/{patient}/{sampleid}/phased_merge_output.vcf.gz",
-        phased_bam="results/clair3/{patient}/{sampleid}/phased_output.bam",
-    log:
-        "logs/clair3/{patient}/{sampleid}.log",
-    benchmark:
-        "logs/clair3/{patient}/{sampleid}.bmk"
-    threads: get_resource("clair3", "threads"),
-    resources:
-        mem_mb=get_resource("clair3", "mem_mb"),
-        runtime=get_resource("clair3", "runtime"),
-        slurm_partition=get_resource("clair3", "partition"),
-    params:
-        model=config["clair3_model"]
-    conda: "envs/clair3.yaml"
-    shell: """
-      run_clair3.sh \
-          --bam_fn={input.bam} \
-          --ref_fn={input.ref} \
-          --threads={threads} \
-          --platform="ont" \
-          --model_path="{params.model}" \
-          --output=$(dirname {output.full}) \
-          --enable_phasing \
-          --include_all_ctgs \
-          --use_whatshap_for_intermediate_phasing \
-          --use_whatshap_for_final_output_phasing \
-          --use_whatshap_for_final_output_haplotagging &> {log}
-    """
-
-
-def get_normal_severus(wc):
-    """use 'normal' sample as control if available"""
-
-    for sample in config["samples"][wc.patient]:
-        s = config["samples"][wc.patient][sample]
-        # check that there's a control sample for the patient, and that it's not
-        # the same sample as the target
-        if sample != wc.sampleid and "normal" in s and s["normal"]:
-            return f" --control-bam results/clair3/{wc.patient}/{sample}/phased_output.bam"
-    return ""
-
-
-rule severus:
-    input:
-        vcf="results/clair3/{patient}/{sampleid}/phased_merge_output.vcf.gz",
-        bam_tumour="results/clair3/{patient}/{sampleid}/phased_output.bam",
-    output:
-        directory("results/severus/{patient}/{sampleid}")
-    log:
-        "logs/severus/{patient}/{sampleid}.log",
-    benchmark:
-        "logs/severus/{patient}/{sampleid}.bmk"
-    threads: get_resource("severus", "threads"),
-    resources:
-        mem_mb=get_resource("severus", "mem_mb"),
-        runtime=get_resource("severus", "runtime"),
-        slurm_partition=get_resource("severus", "partition"),
-    params:
-        vntrs=config["severus_vntrs"],
-        bam_normal=get_normal_severus,
-    conda: "envs/severus.yaml"
-    shell: """
-        ln -sf $(basename {input.bam_tumour}) $(dirname {input.bam_tumour})/tumour.bam
-        ln -sf $(basename {input.bam_tumour}).bai $(dirname {input.bam_tumour})/tumour.bam.bai
-        severus \
-            --target-bam $(dirname {input.bam_tumour})/tumour.bam {params.bam_normal} \
-            --out-dir {output}  \
-            -t {threads} \
-            --phasing-vcf {input.vcf} \
-            --vntr-bed {params.vntrs} &> {log}
-    """
-
-
-def get_normal_bam(wc):
-    """use 'normal' sample as control if available"""
-
-    for sample in config["samples"][wc.patient]:
-        s = config["samples"][wc.patient][sample]
-        # check that there's a control sample for the patient, and that it's not
-        # the same sample as the target
-        if sample != wc.sampleid and "normal" in s and s["normal"]:
-            return f"results/primary/{wc.patient}/{sample}.bam"
-
-    raise ValueError("Couldn't locate normal sample")
-
-
-rule clairs:
-    input:
-        bam_tumour="results/primary/{patient}/{sampleid}.bam",
-        bam_normal = lambda wc : get_normal_bam,
-        ref="results/decompress_ref/ref.fa",
-    output:
-        "results/clairs/{patient}/{sampleid}/output.vcf.gz"
-    log:
-        "logs/clairs/{patient}/{sampleid}.log",
-    benchmark:
-        "logs/clairs/{patient}/{sampleid}.bmk",
-    threads: get_resource("clairs", "threads")
-    resources:
-        mem_mb=get_resource("clairs", "mem_mb"),
-        runtime=get_resource("clairs", "runtime"),
-        slurm_partition=get_resource("clairs", "partition")
-    container: "docker://hkubal/clairs:latest" 
-    shell:"""
-        run_clairs \
-            --tumor_bam_fn /{input.bam_tumour} \
-            --normal_bam_fn /{input.bam_normal} \
-            --ref_fn /{input.ref} \
-            --threads {threads} \
-            -p ont_r10_dorado_sup_5khz \
-            -P /models/r1041_e82_400bps_sup_v420/pileup.pkl \
-            -F /models/r1041_e82_400bps_sup_v420/full_alignment.pkl \
-            --clair3_model_path /models/clair3_models/r1041_e82_400bps_sup_v420 \
-            --include_all_ctgs \
-            --output_dir $(dirname /{output}) \
-            --conda_prefix /opt/conda/envs/clairs > {log} 2>&1
-    """
-
-
-def get_vcf_normal_phased(wc):
-    """use the 'normal' sample for tumor-normal mode; if not available, 
-    use tumor-only mode"""
-
-    for sample in config["samples"][wc.patient]:
-        s = config["samples"][wc.patient][sample]
-        # check that there's a control sample for the patient, and that it's not
-        # the same sample as the target
-        if "normal" in s and s["normal"] and sample != wc.sampleid:
-            return f" --normal-phased-vcf results/clair3/{wc.patient}/{sample}/phased_merge_output.vcf.gz"
-    
-    return f" --tumor-phased-vcf results/clair3/{wc.patient}/{wc.sampleid}/phased_merge_output.vcf.gz"
-
-
-def get_breakpoints(wc):
-    """use severus_somatic.vcf for tumor-normal mode; 
-    if not available, use severus_all.vcf"""
-
-    for sample in config["samples"][wc.patient]:
-        s = config["samples"][wc.patient][sample]
-        # check that there's a control sample for the patient, and that it's not
-        # the same sample as the target
-        if sample != wc.sampleid and "normal" in s and s["normal"]:
-            return f"--breakpoints results/severus/{wc.patient}/{wc.sampleid}/somatic_SVs/severus_somatic.vcf"
-
-    return f" --breakpoints results/severus/{wc.patient}/{wc.sampleid}/all_SVs/severus_all.vcf"  
-
-
-rule wakhan:
-    input:
-        bam_tumour="results/primary/{patient}/{sampleid}.bam",
-        ref="results/decompress_ref/ref.fa",
-        severus_dir="results/severus/{patient}/{sampleid}",
-        target_genes=config["wakhan_targets"]
-    output:
-        directory("results/wakhan/{patient}/{sampleid}")
-    log:
-        "logs/wakhan/{patient}/{sampleid}.log"
-    benchmark:
-        "logs/wakhan/{patient}/{sampleid}.bmk"
-    threads: get_resource("wakhan", "threads")
-    resources:
-        mem_mb=get_resource("wakhan", "mem_mb"),
-        runtime=get_resource("wakhan", "runtime"),
-        slurm_partition=get_resource("wakhan", "partition")
-    params:
-        vcf_normal_phased=get_vcf_normal_phased,
-        cut_threshold=config["wakhan"]["cut_threshold"],
-        breakpoints=get_breakpoints,
-        contigs=config["wakhan"]["contigs"]
-    conda:
-        "envs/wakhan.yaml"
-    shell:"""
-        wakhan all \
-            --threads {threads} \
-            --reference {input.ref} \
-            --target-bam {input.bam_tumour} \
-            {params.vcf_normal_phased} \
-            --genome-name {wildcards.sampleid} \
-            --out-dir-plots {output} \
-            {params.breakpoints} \
-            --cut-threshold {params.cut_threshold} \
-            --user-input-genes {input.target_genes} \
-            --contigs {params.contigs} \
-            --cpd-internal-segments \
-            --pdf-enable &> {log}
     """
 
 
@@ -713,7 +765,7 @@ rule smoothmods:
 
 rule binsnvs:
     input:
-        vcf="results/clair3/{patient}/{sampleid}/phased_merge_output.vcf.gz"
+        vcf="results/clair3/{patient}/{sampleid}/phased_filtered_merge_output.vcf.gz"
     output:
         "results/binsnvs/{patient}/{sampleid}.csv"
     log:

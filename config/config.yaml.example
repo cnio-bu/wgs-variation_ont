@@ -6,7 +6,7 @@ regulatory: "/path/to/highlights/promoters.bed"
 encode_blacklist: "/path/to/blacklist/encode_blacklist.bed.gz"
 severus_vntrs: "/path/to/vntrs/human_trf.bed"
 chrom_sizes: "/path/to/chrom_info/hg38.chrom.sizes"
-wakhan_targets: "/path/to/list_of_genes/targets.bed
+wakhan_targets: "/path/to/list_of_genes/targets.bed"
 
 # Tool paths
 modkit_bin: "/path/to/modkit_v0.6.1_u16_x86_64/modkit"
@@ -60,6 +60,7 @@ samples:
 
 # Resource specifications for different steps
 resources:
+
   default:
     partition: main
     threads: 2
@@ -67,96 +68,104 @@ resources:
     runtime: 30
     slurm_extra: ""
     params_extra: ""
+
+  qsfilter:
+    runtime: 120
+
   minimap2:
     threads: 16
     mem_mb: 64000
     runtime: 1440
-  primary:
-    threads: 16
+
+  coverage:
+    runtime: 240
     mem_mb: 64000
-    runtime: 720
+
   nanoplot:
     threads: 16
     mem_mb: 64000
     runtime: 120
-  mosdepth:
-    runtime: 60
-    threads: 16
-  coverage:
-    runtime: 240
-    mem_mb: 64000
-  modkit_pileup:
-    runtime: 720
-    mem_mb: 64000
-    threads: 30
-  modkit_entropy:
-    runtime: 30
-    mem_mb: 16000
-    threads: 16
-  modkit_extract_calls:
-    runtime: 120
-    mem_mb: 24000
-    threads: 16
-  modkit_entropy_genome:
-    runtime: 120
-    mem_mb: 16000
-    threads: 16
-  modkit_tabix:
-    runtime: 240
-    mem_mb: 64000
-    threads: 1
-  modkit_dmr:
-    runtime: 720
-    mem_mb: 96000
-    threads: 26
-  sniffles:
-    runtime: 240
-    mem_mb: 64000
-    threads: 16
-  nanovar:
-    runtime: 240
-    mem_mb: 64000
-    threads: 16
-  methylartist:
-    runtime: 30
-    mem_mb: 64000
-  methylartist_wgmeth:
-    runtime: 720
-    mem_mb: 64000
-    threads: 24
+
   clair3:
     runtime: 420
     mem_mb: 64000
     threads: 24
+
+  filter_merge:
+    partition: short
+    threads: 2
+    mem_mb: 8000
+    runtime: 30
+
+  whatshap_phase:
+    threads: 4
+    mem_mb: 64000
+    runtime: 240
+
+  whatshap_haplotag:
+    threads: 24
+    mem_mb: 64000
+    runtime: 240
+
   clairs:
     runtime: 420
     mem_mb: 64000
     threads: 24
+
+  sniffles:
+    runtime: 240
+    mem_mb: 64000
+    threads: 16
+
   severus:
     runtime: 300
     mem_mb: 64000
     threads: 52
-  bam_to_tabix:
-    runtime: 1440
-    mem_mb: 128000
-    threads: 4
-  qsfilter:
-    runtime: 120
+
   wakhan:
-    partition: main
     threads: 12
     mem_mb: 24000
     runtime: 240
+
+  methylartist_scoredist:
+    mem_mb: 32000
+    runtime: 60
+
+  mosdepth:
+    runtime: 60
+    threads: 16
+
+  modkit_pileup:
+    runtime: 720
+    mem_mb: 64000
+    threads: 30
+
+  modkit_entropy:
+    runtime: 30
+    mem_mb: 16000
+    threads: 16
+
+  modkit_extract_calls:
+    runtime: 120
+    mem_mb: 24000
+    threads: 16
+
+  methylartist:
+    runtime: 30
+    mem_mb: 64000
+
   smoothcov:
     partition: short
     threads: 8
     mem_mb: 18000
     runtime: 30
+
   smoothmods:
     partition: short
     threads: 8
     mem_mb: 18000
     runtime: 30
+
   binsnvs:
     partition: short
     threads: 8
