@@ -87,7 +87,9 @@ rule minimap2:
         reads="results/qsfilter/{patient}/{sampleid}.bam",
         ref=lambda wc: config["ref"],
     output:
-        "results/minimap2/{patient}/{sampleid}.bam",
+        bam="results/minimap2/{patient}/{sampleid}.bam",
+        bai="results/minimap2/{patient}/{sampleid}.bam.bai"
+
     log:
         "logs/minimap2/{patient}/{sampleid}.log",
     benchmark:
@@ -100,8 +102,8 @@ rule minimap2:
     conda:
         "envs/minimap2.yaml"
     shell:"""
-        samtools fastq -T "*" {input.reads} 2>> {log} | minimap2 -a -x map-ont -y -t {threads} {input.ref} - 2>> {log} | samtools sort - -o {output} >> {log} 2>&1
-        samtools index {output} >> {log} 2>&1
+        samtools fastq -T "*" {input.reads} 2>> {log} | minimap2 -a -x map-ont -y -t {threads} {input.ref} - 2>> {log} | samtools sort - -o {output.bam} >> {log} 2>&1
+        samtools index {output.bam} >> {log} 2>&1
     """
 
 
@@ -205,9 +207,9 @@ rule whatshap_phase:
         phased_vcf="results/clair3/{patient}/{sampleid}/phased_filtered_merge_output.vcf.gz",
         tbi="results/clair3/{patient}/{sampleid}/phased_filtered_merge_output.vcf.gz.tbi",
     log:
-        "log/whatshap/{patient}/{sampleid}_phase.log",
+        "logs/whatshap/{patient}/{sampleid}_phase.log",
     benchmark:
-        "log/whatshap/{patient}/{sampleid}_phase.bmk",
+        "logs/whatshap/{patient}/{sampleid}_phase.bmk",
     threads: get_resource("whatshap_phase", "threads"),
     resources:
         mem_mb=get_resource("whatshap_phase", "mem_mb"),
@@ -237,9 +239,9 @@ rule whatshap_haplotag:
         bai="results/clair3/{patient}/{sampleid}/phased_output.bam.bai",
         hp_list="results/clair3/{patient}/{sampleid}/haplotag_list.tsv",
     log:
-        "log/whatshap/{patient}/{sampleid}_haplotag.log",
+        "logs/whatshap/{patient}/{sampleid}_haplotag.log",
     benchmark:
-        "log/whatshap/{patient}/{sampleid}_haplotag.bmk",
+        "logs/whatshap/{patient}/{sampleid}_haplotag.bmk",
     threads: get_resource("whatshap_haplotag", "threads"),
     resources:
         mem_mb=get_resource("whatshap_haplotag", "mem_mb"),
@@ -324,7 +326,7 @@ rule sniffles:
         slurm_partition=get_resource("sniffles", "partition"),
     conda: "envs/sniffles.yaml"
     shell:"""
-        sniffles 
+        sniffles \
             --input {input.bam} \
             --vcf {output.vcf} \
             -t {threads} \
