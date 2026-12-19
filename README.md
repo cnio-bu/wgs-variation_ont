@@ -7,21 +7,25 @@ This Snakemake workflow analyzes Oxford Nanopore Technologies (ONT) whole genome
 
 ## Features
 
-- **Quality Filtering and QC**: Quality filtering with Samtools and read quality assessment with NanoPlot
-- **Alignment**: High-quality read mapping with Minimap2
-- **Methylation Analysis**:
-  - Methylation pileup with ONT Modkit
+- **Quality control**:
+  - Read filtering with Samtools
+  - Quality assessment with NanoPlot
+- **Alignment**: read mapping with Minimap2
+- **Methylation**:
+  - Pileup with ONT Modkit
   - Visualization with methylartist
-- **Structural Variant Detection**: Multiple SV callers for comprehensive detection
-  - Clair3 for SNV/indel calling
-  - ClairS for somatic variant detection in tumor-normal pairs
-  - Sniffles2 for germline structural variation detection
-  - Severus for germline and somatic structural variation detection
-- **Copy Number Aberration Analysis**: Uses Wakhan for copy number estimation
+- **Small variants**:
+  - Germline SNV/indel calling with Clair3
+  - Somatic calling in tumor-normal pairs with ClairS
+- **Phasing**: variant phasing and read haplotagging with WhatsHap
+- **Structural variants**:
+  - Germline calling with Sniffles2
+  - Germline and somatic calling with Severus
+- **Copy number aberrations**: estimation with Wakhan
 
 ## Requirements
 
-- Snakemake (>8.0)
+- Snakemake (≥8.0)
 - Conda or Mamba (for environment management)
 
 ## Installation
