@@ -6,4 +6,5 @@ config/config.yaml
 logs/
 resources/
 .snakemake*
+.parallel*
 results
