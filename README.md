@@ -7,22 +7,27 @@ This Snakemake workflow analyzes Oxford Nanopore Technologies (ONT) whole genome
 
 ## Features
 
-- **Quality Filtering and QC**: Quality filtering with Samtools and read quality assessment with NanoPlot
-- **Alignment**: High-quality read mapping with Minimap2
-- **Methylation Analysis**:
-  - Methylation pileup with ONT Modkit
+- **Quality control**:
+  - Read filtering with Samtools
+  - Quality assessment with NanoPlot
+- **Alignment**: read mapping with Minimap2
+- **Methylation**:
+  - Pileup with ONT Modkit
   - Visualization with methylartist
-- **Structural Variant Detection**: Multiple SV callers for comprehensive detection
-  - Clair3 for SNV/indel calling
-  - ClairS for somatic variant detection in tumor-normal pairs
-  - Sniffles2 for germline structural variation detection
-  - Severus for germline and somatic structural variation detection
-- **Copy Number Aberration Analysis**: Uses Wakhan for copy number estimation
+- **Small variants**:
+  - Germline SNV/indel calling with Clair3
+  - Somatic calling in tumor-normal pairs with ClairS
+- **Phasing**: variant phasing and read haplotagging with WhatsHap
+- **Structural variants**:
+  - Germline calling with Sniffles2
+  - Germline and somatic calling with Severus
+- **Copy number aberrations**: estimation with Wakhan
 
 ## Requirements
 
-- Snakemake (>8.0)
+- Snakemake (≥8.0)
 - Conda or Mamba (for environment management)
+- Singularity or Apptainer (for container-based rules)
 
 ## Installation
 
@@ -53,16 +58,25 @@ See `config/config.yaml.example` for a detailed example of the configuration str
 
 ### Basic Execution
 
-Run the full pipeline with:
+Run the pipeline with:
 ```bash
-snakemake --use-conda --cores <N>
+snakemake --use-conda --cores <N> -keep-going
 ```
+> `--keep-going` (`-k`) lets Snakemake keep running independent jobs when one fails. This is recommended because the `methylartist_phased` rules can fail on genes with low coverage, which would otherwise stop the whole run.
 
 ### Execution with Slurm
 
 For cluster environments using Slurm:
 ```bash
-snakemake --use-conda --executor slurm
+snakemake --executor slurm -j unlimited --sdm conda --keep-going
+```
+
+### Container-based rules (ClairS)
+
+ClairS runs inside a Singularity container, so it needs both Conda and container support. The container also needs to see the directories that hold the input data and results, which you can mount with `--apptainer-args`:
+
+```bash
+snakemake --executor slurm -j unlimited --sdm conda apptainer --apptainer-args "-B /path/on/host" --keep-going
 ```
 
 ## Pipeline Steps

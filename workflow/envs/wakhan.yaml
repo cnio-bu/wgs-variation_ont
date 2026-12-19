@@ -2,4 +2,4 @@ channels:
     - conda-forge
     - bioconda
 dependencies:
-    - wakhan==0.4.4
+    - wakhan==0.5.0

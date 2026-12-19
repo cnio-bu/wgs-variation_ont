@@ -292,20 +292,18 @@ rule clairs:
         mem_mb=get_resource("clairs", "mem_mb"),
         runtime=get_resource("clairs", "runtime"),
         slurm_partition=get_resource("clairs", "partition")
-    container: "docker://hkubal/clairs:latest" 
+    container: "docker://hkubal/clairs:v0.5.1"
     shell:"""
         run_clairs \
-            --tumor_bam_fn /{input.bam_tumour} \
-            --normal_bam_fn /{input.bam_normal} \
-            --ref_fn /{input.ref} \
+            --tumor_bam_fn {input.bam_tumour} \
+            --normal_bam_fn {input.bam_normal} \
+            --ref_fn {input.ref} \
             --threads {threads} \
             -p ont_r10_dorado_sup_5khz \
-            -P /models/r1041_e82_400bps_sup_v420/pileup.pkl \
-            -F /models/r1041_e82_400bps_sup_v420/full_alignment.pkl \
-            --clair3_model_path /models/clair3_models/r1041_e82_400bps_sup_v420 \
             --include_all_ctgs \
-            --output_dir $(dirname /{output}) \
-            --conda_prefix /opt/conda/envs/clairs > {log} 2>&1
+            --output_dir $(dirname {output}) \
+            --conda_prefix /opt/conda/envs/clairs \
+            > {log} 2>&1
     """
 
 
