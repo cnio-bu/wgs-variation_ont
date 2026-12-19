@@ -27,6 +27,7 @@ This Snakemake workflow analyzes Oxford Nanopore Technologies (ONT) whole genome
 
 - Snakemake (≥8.0)
 - Conda or Mamba (for environment management)
+- Singularity or Apptainer (for container-based rules)
 
 ## Installation
 
@@ -57,16 +58,25 @@ See `config/config.yaml.example` for a detailed example of the configuration str
 
 ### Basic Execution
 
-Run the full pipeline with:
+Run the pipeline with:
 ```bash
-snakemake --use-conda --cores <N>
+snakemake --use-conda --cores <N> -keep-going
 ```
+> `--keep-going` (`-k`) lets Snakemake keep running independent jobs when one fails. This is recommended because the `methylartist_phased` rules can fail on genes with low coverage, which would otherwise stop the whole run.
 
 ### Execution with Slurm
 
 For cluster environments using Slurm:
 ```bash
-snakemake --use-conda --executor slurm
+snakemake --executor slurm -j unlimited --sdm conda --keep-going
+```
+
+### Container-based rules (ClairS)
+
+ClairS runs inside a Singularity container, so it needs both Conda and container support. The container also needs to see the directories that hold the input data and results, which you can mount with `--apptainer-args`:
+
+```bash
+snakemake --executor slurm -j unlimited --sdm conda apptainer --apptainer-args "-B /path/on/host" --keep-going
 ```
 
 ## Pipeline Steps
